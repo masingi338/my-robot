@@ -1,24 +1,54 @@
 import streamlit as st
 import yfinance as yf
 import pandas as pd
+import time
 
 st.title("My AI Robot - Learning App")
-st.write("EUR/USD - For learning only")
+st.write("For learning only - Not financial advice")
 
-if st.button("Check Price"):
+# 1. MORE PAIRS
+pair = st.selectbox("Choose Pair:", [
+    "EUR/USD - EURUSD=X",
+    "GBP/USD - GBPUSD=X",
+    "USD/JPY - USDJPY=X",
+    "Gold - GC=F",
+    "Bitcoin - BTC-USD",
+    "US100 - NQ=F"
+])
+
+ticker_symbol = pair.split(" - ")[1]
+
+# 2. AUTO-REFRESH
+auto = st.checkbox("Auto-refresh every 30 seconds")
+refresh = st.button("Check Price")
+
+if auto:
+    refresh = True
+
+if refresh:
     try:
-        ticker = yf.Ticker("EURUSD=X")
-        df = ticker.history(period="1d", interval="1m")
+        ticker = yf.Ticker(ticker_symbol)
+        df = ticker.history(period="1d", interval="5m")
 
         if df.empty:
-            st.error("No data returned. Try again in a minute.")
+            st.error("No data. Try again.")
         else:
-            # Fix for new yfinance: flatten columns if needed
             if isinstance(df.columns, pd.MultiIndex):
                 df.columns = df.columns.get_level_values(0)
 
             price = float(df['Close'].iloc[-1])
-            st.success(f"Current EUR/USD Price: {price:.5f}")
-            st.line_chart(df['Close'])
-    except Exception as e:
-        st.error(f"Could not fetch price: {e}")
+            st.success(f"Current {pair} Price: {price:.5f}")
+
+            # 3. BUY / SELL SIGNAL - Simple Moving Average Robot
+            df['MA_Fast'] = df['Close'].rolling(5).mean()
+            df['MA_Slow'] = df['Close'].rolling(20).mean()
+
+            fast = float(df['MA_Fast'].iloc[-1])
+            slow = float(df['MA_Slow'].iloc[-1])
+
+            if fast > slow:
+                st.success("🤖 ROBOT SAYS: BUY 🟢 - Fast trend is above slow trend")
+            elif fast < slow:
+                st.error("🤖 ROBOT SAYS: SELL 🔴 - Fast trend is below slow trend")
+            else:
+                st.info("🤖 ROBOT SAYS: HOLD 🟡 - Waiting...
