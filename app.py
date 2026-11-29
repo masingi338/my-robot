@@ -1,61 +1,103 @@
 import streamlit as st
 import yfinance as yf
 import pandas as pd
-import time
 
-st.title("My AI Robot - Learning App")
-st.write("For learning only - Not financial advice")
+st.set_page_config(page_title="My AI Robot", page_icon="🤖", layout="centered")
+st.markdown("<style>#MainMenu{visibility:hidden;} footer{visibility:hidden;} header{visibility:hidden;}</style>", unsafe_allow_html=True)
 
-pair = st.selectbox("Choose Pair:", [
-    "EUR/USD - EURUSD=X",
-    "GBP/USD - GBPUSD=X",
-    "USD/JPY - USDJPY=X",
-    "Gold - GC=F",
-    "Bitcoin - BTC-USD",
-    "US100 - NQ=F"
-])
+st.title("🤖 My AI Robot - MT5 Signals")
+st.write("For learning only - Not financial advice. Always check MT5 chart before trading.")
 
-ticker_symbol = pair.split(" - ")[1]
+PAIRS = {
+    "EUR/USD": "EURUSD=X",
+    "GBP/USD": "GBPUSD=X",
+    "USD/JPY": "USDJPY=X",
+    "Gold": "GC=F",
+    "Bitcoin": "BTC-USD",
+    "US100": "NQ=F"
+}
 
-auto = st.checkbox("Auto-refresh every 30 seconds")
-refresh = st.button("Check Price")
-
-if auto:
-    refresh = True
-
-if refresh:
+def get_signal(symbol):
     try:
-        ticker = yf.Ticker(ticker_symbol)
-        df = ticker.history(period="1d", interval="5m")
+        df = yf.Ticker(symbol).history(period="1d", interval="5m")
+        if df.empty: return None
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        df['Fast'] = df['Close'].rolling(5).mean()
+        df['Slow'] = df['Close'].rolling(20).mean()
+        # ATR for SL/TP - how much price moves
+        df['ATR'] = (df['High'] - df['Low']).rolling(14).mean()
+        last = df.iloc[-1]
+        price = float(last['Close'])
+        fast = float(last['Fast'])
+        slow = float(last['Slow'])
+        atr = float(last['ATR']) if pd.notna(last['ATR']) else price * 0.001
 
-        if df.empty:
-            st.error("No data. Try again.")
+        diff_pct = abs(fast - slow) / price * 100
+        if diff_pct > 0.05:
+            strength = "STRONG 💪"
+        elif diff_pct > 0.02:
+            strength = "MEDIUM 👍"
         else:
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
+            strength = "WEAK ⚠️"
 
-            price = float(df['Close'].iloc[-1])
-            st.success(f"Current {pair} Price: {price:.5f}")
+        if fast > slow:
+            signal = "BUY 🟢"
+            entry = price
+            sl = price - (atr * 1.5)
+            tp = price + (atr * 3)
+        elif fast < slow:
+            signal = "SELL 🔴"
+            entry = price
+            sl = price + (atr * 1.5)
+            tp = price - (atr * 3)
+        else:
+            signal = "HOLD ⚪"
+            entry = price
+            sl = price
+            tp = price
 
-            df['MA_Fast'] = df['Close'].rolling(5).mean()
-            df['MA_Slow'] = df['Close'].rolling(20).mean()
+        return {"price": price, "fast": fast, "slow": slow, "signal": signal, "strength": strength, "entry": entry, "sl": sl, "tp": tp, "df": df, "atr": atr}
+    except:
+        return None
 
-            fast = float(df['MA_Fast'].iloc[-1])
-            slow = float(df['MA_Slow'].iloc[-1])
+# --- ALL PAIRS OVERVIEW ---
+st.subheader("📊 All Pairs - Quick View")
+if st.button("Refresh All Signals", use_container_width=True):
+    pass
 
-            if fast > slow:
-                st.success("ROBOT SAYS: BUY - Fast trend is above slow trend")
-            elif fast < slow:
-                st.error("ROBOT SAYS: SELL - Fast trend is below slow trend")
-            else:
-                st.info("ROBOT SAYS: HOLD - Waiting...")
+cols = st.columns(3)
+for i, (name, sym) in enumerate(PAIRS.items()):
+    res = get_signal(sym)
+    with cols[i % 3]:
+        if res:
+            color = "🟢" if "BUY" in res['signal'] else "🔴" if "SELL" in res['signal'] else "⚪"
+            st.metric(label=f"{color} {name}", value=f"{res['price']:.5f}", delta=res['signal'])
 
-            st.line_chart(df[['Close', 'MA_Fast', 'MA_Slow']])
-            st.caption(f"Fast MA (5): {fast:.5f} | Slow MA (20): {slow:.5f}")
+st.divider()
 
-    except Exception as e:
-        st.error(f"Could not fetch price: {e}")
+# --- DETAILED MT5 TRADE PLAN ---
+st.subheader("🎯 MT5 Trade Plan - Pick One Pair")
+selected = st.selectbox("Choose Pair for MT5:", list(PAIRS.keys()))
+res = get_signal(PAIRS[selected])
 
-    if auto:
-        time.sleep(30)
-        st.rerun()
+if res:
+    if "BUY" in res['signal']:
+        st.success(f"ROBOT SAYS: {res['signal']} - {res['strength']}")
+    elif "SELL" in res['signal']:
+        st.error(f"ROBOT SAYS: {res['signal']} - {res['strength']}")
+    else:
+        st.info(f"ROBOT SAYS: {res['signal']} - Wait...")
+
+    st.write("### Copy this into MT5:")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Entry Price", f"{res['entry']:.5f}")
+    c2.metric("Stop Loss", f"{res['sl']:.5f}")
+    c3.metric("Take Profit", f"{res['tp']:.5f}")
+
+    st.warning(f"⚠️ In MT5: Set SL = {res['sl']:.5f} and TP = {res['tp']:.5f}. If signal is WEAK, SKIP the trade.")
+
+    st.line_chart(res['df'][['Close', 'Fast', 'Slow']])
+    st.caption(f"Fast MA (5): {res['fast']:.5f} | Slow MA (20): {res['slow']:.5f} | ATR: {res['atr']:.5f}")
+else:
+    st.error("No data. Tap Refresh.")
